@@ -46,11 +46,21 @@ func main() {
 	mux.HandleFunc("POST /api/refresh", requireJSON(store.handleRefresh))
 
 	var app http.Handler = mux
+	team, aud := os.Getenv("CF_ACCESS_TEAM_DOMAIN"), os.Getenv("CF_ACCESS_AUD")
 	switch {
+	case team != "" && aud != "":
+		app = (&cfAccess{team: strings.TrimPrefix(strings.TrimSuffix(team, "/"), "https://"), aud: aud}).middleware(mux)
+		log.Printf("Cloudflare Access doğrulaması açık (%s)", team)
+	case os.Getenv("BASIC_AUTH_PASSWORD") != "":
+		if len(os.Getenv("BASIC_AUTH_PASSWORD")) < 12 {
+			log.Fatal("BASIC_AUTH_PASSWORD en az 12 karakter olmalı")
+		}
+		app = basicAuth(env("BASIC_AUTH_USER", "admin"), os.Getenv("BASIC_AUTH_PASSWORD"), mux)
+		log.Printf("şifre koruması açık (kullanıcı: %s)", env("BASIC_AUTH_USER", "admin"))
 	case os.Getenv("INSECURE_NO_AUTH") == "1":
 		log.Printf("UYARI: kimlik doğrulama KAPALI (INSECURE_NO_AUTH=1) - sadece yerel test için")
 	default:
-		log.Fatal("Kimlik doğrulama henüz yok: yalnız yerel test için INSECURE_NO_AUTH=1 ile çalışır")
+		log.Fatal("Kimlik doğrulama ayarlanmamış: CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD ya da BASIC_AUTH_PASSWORD gerekli (yerel test için INSECURE_NO_AUTH=1)")
 	}
 
 	root := http.NewServeMux()

@@ -14,6 +14,9 @@ import (
 	_ "time/tzdata"
 )
 
+//go:embed index.html
+var indexHTML []byte
+
 // ---------- main ----------
 
 var pollMinutes = 5
@@ -40,6 +43,13 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(indexHTML)
+	})
 	mux.HandleFunc("GET /api/status", store.handleStatus)
 	mux.HandleFunc("POST /api/accounts", requireJSON(store.handleAdd))
 	mux.HandleFunc("DELETE /api/accounts/{id}", store.handleDelete)

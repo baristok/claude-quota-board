@@ -40,8 +40,18 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/status", store.handleStatus)
+	mux.HandleFunc("DELETE /api/accounts/{id}", store.handleDelete)
+	mux.HandleFunc("PATCH /api/accounts/{id}", requireJSON(store.handleRename))
+	mux.HandleFunc("POST /api/refresh", requireJSON(store.handleRefresh))
 
 	var app http.Handler = mux
+	switch {
+	case os.Getenv("INSECURE_NO_AUTH") == "1":
+		log.Printf("UYARI: kimlik doğrulama KAPALI (INSECURE_NO_AUTH=1) - sadece yerel test için")
+	default:
+		log.Fatal("Kimlik doğrulama henüz yok: yalnız yerel test için INSECURE_NO_AUTH=1 ile çalışır")
+	}
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })

@@ -1,4 +1,4 @@
 * text=auto eol=lf
 
 # Arayüz tek dosyada; dil istatistiğinde Go öne çıksın.
-index.html linguist-detectable=false
+index.html linguist-detectable=false linguist-vendored

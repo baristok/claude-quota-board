@@ -1,0 +1,58 @@
+// claude-quota-board: birden çok Claude aboneliğinin 5 saatlik / haftalık limitlerini
+// tek sayfada gösteren küçük pano. Sadece Go standart kütüphanesi kullanır.
+package main
+
+import (
+	_ "embed"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+	_ "time/tzdata"
+)
+
+// ---------- main ----------
+
+var pollMinutes = 5
+
+func main() {
+	health := flag.Bool("health", false, "sağlık kontrolü yap ve çık (Docker HEALTHCHECK için)")
+	flag.Parse()
+	listen := env("LISTEN", ":8080")
+	if *health {
+		port := listen[strings.LastIndex(listen, ":")+1:]
+		resp, err := http.Get("http://127.0.0.1:" + port + "/healthz")
+		if err != nil || resp.StatusCode != 200 {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	if n, err := strconv.Atoi(env("POLL_MINUTES", "5")); err == nil && n >= 1 {
+		pollMinutes = n
+	}
+	store, err := newStore(env("DATA_DIR", "./data"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("%d hesap yüklendi", len(store.accounts))
+
+	mux := http.NewServeMux()
+
+	var app http.Handler = mux
+
+	root := http.NewServeMux()
+	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
+	root.Handle("/", app)
+
+	srv := &http.Server{
+		Addr: listen, Handler: root,
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,
+	}
+	log.Printf("claude-quota-board %s adresinde", listen)
+	log.Fatal(srv.ListenAndServe())
+}

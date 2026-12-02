@@ -41,8 +41,11 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", store.handleStatus)
+	mux.HandleFunc("POST /api/accounts", requireJSON(store.handleAdd))
 	mux.HandleFunc("DELETE /api/accounts/{id}", store.handleDelete)
 	mux.HandleFunc("PATCH /api/accounts/{id}", requireJSON(store.handleRename))
+	mux.HandleFunc("POST /api/login/start", requireJSON(store.handleLoginStart))
+	mux.HandleFunc("POST /api/login/finish", requireJSON(store.handleLoginFinish))
 	mux.HandleFunc("POST /api/refresh", requireJSON(store.handleRefresh))
 
 	var app http.Handler = mux

@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -72,6 +73,7 @@ func (s *Store) handleDelete(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusInternalServerError, err.Error())
 				return
 			}
+			_ = os.RemoveAll(s.accountDir(id)) // oturum dosyası da gitsin
 			log.Printf("hesap silindi: %s", a.Name)
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 			return

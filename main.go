@@ -41,6 +41,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	v := claudeVersion()
+	if v == "" {
+		log.Printf("UYARI: Claude Code (%s) çalıştırılamadı; hesap bağlama ve oturum yenileme çalışmaz", claudeBin)
+		v = "2.1.334"
+	} else {
+		log.Printf("Claude Code %s", v)
+	}
+	if userAgent == "" {
+		userAgent = "claude-code/" + v
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +61,6 @@ func main() {
 		_, _ = w.Write(indexHTML)
 	})
 	mux.HandleFunc("GET /api/status", store.handleStatus)
-	mux.HandleFunc("POST /api/accounts", requireJSON(store.handleAdd))
 	mux.HandleFunc("DELETE /api/accounts/{id}", store.handleDelete)
 	mux.HandleFunc("PATCH /api/accounts/{id}", requireJSON(store.handleRename))
 	mux.HandleFunc("POST /api/login/start", requireJSON(store.handleLoginStart))

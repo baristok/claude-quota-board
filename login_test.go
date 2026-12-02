@@ -1,109 +1,113 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strconv"
+	"os"
 	"strings"
 	"testing"
 )
 
-func TestParseCredentials(t *testing.T) {
-	full := `{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":1,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}`
-	c, err := parseCredentials(full)
-	if err != nil || c.RefreshToken != "r" || c.SubscriptionType != "max" {
-		t.Fatalf("tam dosya: %v %+v", err, c)
-	}
-	if _, err := parseCredentials(`{"accessToken":"a","refreshToken":"r"}`); err != nil {
-		t.Fatalf("iç nesne kabul edilmeli: %v", err)
-	}
-	if _, err := parseCredentials(`{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","scopes":["user:inference"]}}`); err == nil {
-		t.Fatal("user:profile olmayan token reddedilmeli")
-	}
-	if _, err := parseCredentials(`çöp`); err == nil {
-		t.Fatal("bozuk JSON reddedilmeli")
-	}
+func post(t *testing.T, h func(w *httptest.ResponseRecorder, body string), body string) (int, map[string]any) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h(rec, body)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
 }
 
-// Link ile giriş: start → URL'de PKCE challenge + state; finish "kod#state" ile token alır, hesabı ekler,
-// aynı e-postayla tekrar giriş yeni hesap açmaz, mevcut hesabın token'larını yeniler.
-func TestLoginFlow(t *testing.T) {
-	var challenge string
-	n := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/token":
-			var b map[string]string
-			_ = json.NewDecoder(r.Body).Decode(&b)
-			sum := sha256.Sum256([]byte(b["code_verifier"]))
-			if b["grant_type"] != "authorization_code" || b["code"] != "KOD" || b["redirect_uri"] != manualRedirect ||
-				base64.RawURLEncoding.EncodeToString(sum[:]) != challenge {
-				w.WriteHeader(400)
-				w.Write([]byte(`{"error":"invalid_grant"}`))
-				return
-			}
-			n++
-			w.Write([]byte(`{"access_token":"A` + strconv.Itoa(n) + `","refresh_token":"R` + strconv.Itoa(n) + `","expires_in":28800,"scope":"user:profile user:inference","account":{"email_address":"ben@ornek.com"}}`))
-		case "/profile":
-			w.Write([]byte(`{"account":{"has_claude_max":true},"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_20x"}}`))
-		}
-	}))
-	defer srv.Close()
-	tokenURL, profileURL = srv.URL+"/token", srv.URL+"/profile"
+func (s *Store) testStart(t *testing.T, body string) (int, map[string]any) {
+	return post(t, func(w *httptest.ResponseRecorder, b string) {
+		s.handleLoginStart(w, httptest.NewRequest("POST", "/", strings.NewReader(b)))
+	}, body)
+}
 
+func (s *Store) testFinish(t *testing.T, id, code string) (int, map[string]any) {
+	b, _ := json.Marshal(map[string]string{"loginId": id, "code": code})
+	return post(t, func(w *httptest.ResponseRecorder, b string) {
+		s.handleLoginFinish(w, httptest.NewRequest("POST", "/", strings.NewReader(b)))
+	}, string(b))
+}
+
+// Claude Code'un verdiği link kullanıcıya iletilir, yapıştırılan kod ona gönderilir, oturum
+// hesabın klasörüne taşınır. Aynı e-postayla tekrar giriş yeni hesap açmaz.
+func TestLoginFlowViaClaudeCode(t *testing.T) {
+	useFakeClaude(t)
 	s, _ := newStore(t.TempDir())
-	login := func(name, code string) (int, map[string]string) {
-		rec := httptest.NewRecorder()
-		s.handleLoginStart(rec, httptest.NewRequest("POST", "/", strings.NewReader(`{"name":"`+name+`"}`)))
-		var st map[string]string
-		_ = json.Unmarshal(rec.Body.Bytes(), &st)
-		u, err := url.Parse(st["url"])
-		if err != nil || u.Query().Get("code_challenge_method") != "S256" || u.Query().Get("redirect_uri") != manualRedirect {
-			t.Fatalf("authorize URL yanlış: %s", st["url"])
-		}
-		challenge = u.Query().Get("code_challenge")
-		if code == "" {
-			code = "KOD#" + u.Query().Get("state")
-		}
-		body, _ := json.Marshal(map[string]string{"loginId": st["loginId"], "code": code})
-		rec = httptest.NewRecorder()
-		s.handleLoginFinish(rec, httptest.NewRequest("POST", "/", strings.NewReader(string(body))))
-		var out map[string]string
-		_ = json.Unmarshal(rec.Body.Bytes(), &out)
-		return rec.Code, out
-	}
 
-	if code, out := login("İş", ""); code != 200 {
+	code, st := s.testStart(t, `{"name":"İş"}`)
+	if code != 200 || st["url"] != "https://claude.ai/oauth/authorize?z-TEST123" {
+		t.Fatalf("link alınamadı: %d %v", code, st)
+	}
+	code, out := s.testFinish(t, st["loginId"].(string), "GECERLI-KOD#durum")
+	if code != 200 {
 		t.Fatalf("giriş başarısız: %d %v", code, out)
 	}
-	if len(s.accounts) != 1 || s.accounts[0].Name != "İş" || s.accounts[0].Email != "ben@ornek.com" ||
-		s.accounts[0].Plan != "max" || s.accounts[0].RefreshToken != "R1" {
-		t.Fatalf("hesap yanlış kaydedildi: %+v", s.accounts[0])
+	if len(s.accounts) != 1 {
+		t.Fatalf("hesap eklenmedi: %+v", s.accounts)
 	}
-	if code, _ := login("", ""); code != 200 || len(s.accounts) != 1 || s.accounts[0].RefreshToken != "R2" || s.accounts[0].Name != "İş" {
-		t.Fatalf("aynı e-posta yeni hesap açmamalı, token yenilenmeli: %+v", s.accounts)
+	a := s.accounts[0]
+	if a.Name != "İş" || a.Email != "ben@ornek.com" || a.Plan != "max" || a.Tier != "default_claude_max_20x" {
+		t.Fatalf("hesap bilgisi yanlış: %+v", a)
 	}
-	if code, out := login("x", "KOD#baska-state"); code != 400 || !strings.Contains(out["error"], "başka bir giriş") {
-		t.Fatalf("yanlış state reddedilmeli: %d %v", code, out)
+	if c, err := readCreds(s.accountDir(a.ID)); err != nil || c.AccessToken != "A1" {
+		t.Fatalf("oturum hesabın klasörüne taşınmadı: %v %+v", err, c)
 	}
-	if code, _ := login("x", "YANLIS"); code != 502 {
-		t.Fatalf("geçersiz kod reddedilmeli: %d", code)
+	if left, _ := os.ReadDir(s.dataDir + "/pending"); len(left) != 0 {
+		t.Fatalf("geçici klasör kaldı: %v", left)
+	}
+
+	_, st = s.testStart(t, `{}`)
+	if code, out := s.testFinish(t, st["loginId"].(string), "GECERLI-KOD#durum"); code != 200 || len(s.accounts) != 1 || s.accounts[0].Name != "İş" {
+		t.Fatalf("aynı e-posta yeni hesap açmamalı: %d %v %+v", code, out, s.accounts)
 	}
 }
 
-func TestParseAuthCode(t *testing.T) {
-	cases := map[string][2]string{
-		"  abc#xyz \n": {"abc", "xyz"},
-		"https://platform.claude.com/oauth/code/callback?code=abc&state=xyz": {"abc", "xyz"},
-		"abc": {"abc", ""},
+func TestLoginWrongCode(t *testing.T) {
+	useFakeClaude(t)
+	s, _ := newStore(t.TempDir())
+	_, st := s.testStart(t, `{}`)
+	id := st["loginId"].(string)
+	code, out := s.testFinish(t, id, "YANLIS-KOD#durum")
+	if code != 400 || out["restart"] != true || !strings.Contains(out["error"].(string), "Invalid code") {
+		t.Fatalf("yanlış kod reddedilmeli ve yeniden başlatma istenmeli: %d %v", code, out)
 	}
-	for in, want := range cases {
-		if c, s := parseAuthCode(in); c != want[0] || s != want[1] {
-			t.Errorf("%q → %q %q", in, c, s)
+	if len(s.accounts) != 0 || len(s.pending) != 0 {
+		t.Fatalf("yanlış koddan sonra iz kalmamalı: %+v %+v", s.accounts, s.pending)
+	}
+	if code, out := s.testFinish(t, id, "GECERLI-KOD#durum"); code != 400 || out["restart"] != true {
+		t.Fatalf("biten giriş tekrar kullanılamamalı: %d %v", code, out)
+	}
+}
+
+func TestLoginRejectsJunkCode(t *testing.T) {
+	useFakeClaude(t)
+	s, _ := newStore(t.TempDir())
+	_, st := s.testStart(t, `{}`)
+	defer s.abort(s.pending[st["loginId"].(string)])
+	for _, bad := range []string{"", "kısa", "boşluklu kod 12345678", "kod\n/exit\n12345"} {
+		if code, _ := s.testFinish(t, st["loginId"].(string), bad); code != 400 {
+			t.Errorf("%q reddedilmeliydi", bad)
 		}
+	}
+	if s.pending[st["loginId"].(string)] == nil {
+		t.Fatal("geçersiz biçimli kod bekleyen girişi bozmamalı")
+	}
+}
+
+func TestLoginReconnectKeepsAccount(t *testing.T) {
+	useFakeClaude(t)
+	s, _ := newStore(t.TempDir())
+	s.accounts = []*Account{{ID: "eski", Name: "Yedek", Email: "baska@ornek.com"}}
+	_, st := s.testStart(t, `{"accountId":"eski"}`)
+	if code, out := s.testFinish(t, st["loginId"].(string), "GECERLI-KOD#durum"); code != 200 {
+		t.Fatalf("yeniden bağlama başarısız: %d %v", code, out)
+	}
+	if len(s.accounts) != 1 || s.accounts[0].ID != "eski" || s.accounts[0].Name != "Yedek" {
+		t.Fatalf("yeniden bağlama aynı hesabı güncellemeli: %+v", s.accounts)
+	}
+	if _, err := readCreds(s.accountDir("eski")); err != nil {
+		t.Fatalf("oturum mevcut hesabın klasörüne yazılmadı: %v", err)
 	}
 }

@@ -106,7 +106,6 @@ textarea.in { min-height:96px; font:13px ui-monospace,Consolas,monospace; resize
 .msg.err { color:var(--empty); } .msg.ok { color:var(--plenty); }
 .dlg .foot { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-top:6px;
   padding-top:14px; border-top:1px solid var(--rule); font-size:14px; color:var(--muted); }
-.alt { margin-top:12px; }
 pre.raw { margin:0 0 14px; padding:12px; background:var(--bg); border-radius:var(--r); max-height:55vh; overflow:auto;
   font:12px/1.5 ui-monospace,Consolas,monospace; white-space:pre-wrap; word-break:break-all; color:var(--muted); }
 @media (max-width:560px) {
@@ -347,13 +346,8 @@ pre.raw { margin:0 0 14px; padding:12px; background:var(--bg); border-radius:var
       </li>
     </ol>
     <div class="msg" id="dmsg" role="status"></div>
-    <div class="alt" id="altbox" hidden>
-      <label class="f" for="cred">Claude Code'un .credentials.json içeriği</label>
-      <textarea class="in" id="cred" spellcheck="false"></textarea>
-      <div class="row"><button type="button" class="btn" id="credadd">Dosyayla bağla</button></div>
-    </div>
     <div class="foot">
-      <button type="button" class="linkbtn" id="alt">Kod çalışmazsa dosyayla bağla</button>
+      <span>Giriş, sunucudaki resmi Claude Code ile yapılır.</span>
       <button class="btn ghost" value="close">Kapat</button>
     </div>
   </form>
@@ -700,15 +694,17 @@ function openDialog(x) {
   $("#nm").value = x ? x.name : "";
   $("#s1").className = ""; $("#s2").className = "wait";
   $("#code").value = ""; $("#code").disabled = true; $("#finish").disabled = true;
-  $("#copy").hidden = true; $("#linkhint").hidden = true; $("#altbox").hidden = true;
+  $("#copy").hidden = true; $("#linkhint").hidden = true; $("#open").disabled = false;
   msg("");
-  $("#dlg").showModal();
+  if (!$("#dlg").open) $("#dlg").showModal();
 }
 $("#connect").onclick = () => openDialog(null);
 $("#open").onclick = async () => {
   const tab = window.open("about:blank", "_blank"); // engellenmemesi için tıklama anında açılır
-  msg("Giriş linki hazırlanıyor.");
+  $("#open").disabled = true;
+  msg("Claude Code giriş linkini hazırlıyor, birkaç saniye sürebilir.");
   const r = await api("POST", "api/login/start", { name: $("#nm").value, accountId: reconnectId });
+  $("#open").disabled = false;
   if (!r.ok) { if (tab) tab.close(); msg(r.error, "err"); return; }
   login = r;
   if (tab) { tab.opener = null; tab.location = r.url; }
@@ -729,19 +725,19 @@ $("#finish").onclick = async () => {
   $("#finish").disabled = true; msg("Hesap bağlanıyor.");
   const r = await api("POST", "api/login/finish", { loginId: login.loginId, code });
   $("#finish").disabled = false;
-  if (!r.ok) { msg(r.error, "err"); return; }
+  if (!r.ok) {
+    if (r.restart) { // giriş işlemi bitti: baştan başlat, hatayı göster
+      const x = reconnectId ? { id: reconnectId, name: $("#nm").value } : null, name = $("#nm").value;
+      openDialog(x); $("#nm").value = name;
+    }
+    msg(r.error, "err"); return;
+  }
   $("#s2").className = "done";
   msg(r.name + " bağlandı. Limitler birkaç saniye içinde görünür.", "ok");
   load(); setTimeout(load, 6000);
   setTimeout(() => $("#dlg").close(), 1600);
 };
 $("#code").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#finish").click(); } };
-$("#alt").onclick = () => { $("#altbox").hidden = !$("#altbox").hidden; };
-$("#credadd").onclick = async () => {
-  const r = await api("POST", "api/accounts", { name: $("#nm").value || "Hesap", credentials: $("#cred").value });
-  if (!r.ok) { msg(r.error, "err"); return; }
-  msg("Hesap bağlandı.", "ok"); $("#cred").value = ""; load(); setTimeout(load, 6000);
-};
 // menü dışına tıklayınca açık menüyü kapat
 document.addEventListener("click", (e) => {
   for (const d of document.querySelectorAll("details.menu[open]")) if (!d.contains(e.target)) d.removeAttribute("open");

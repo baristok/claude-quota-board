@@ -1,0 +1,5 @@
+data/
+*.tmp
+.credentials.json
+tasarimlar/
+.env

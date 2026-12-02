@@ -38,7 +38,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("%d hesap yüklendi", len(store.accounts))
 
 	mux := http.NewServeMux()
 
@@ -48,11 +47,13 @@ func main() {
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
 	root.Handle("/", app)
 
+	go store.loop(time.Duration(pollMinutes) * time.Minute)
+
 	srv := &http.Server{
 		Addr: listen, Handler: root,
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,
 	}
-	log.Printf("claude-quota-board %s adresinde", listen)
+	log.Printf("claude-quota-board %s adresinde, %d dakikada bir yokluyor", listen, pollMinutes)
 	log.Fatal(srv.ListenAndServe())
 }

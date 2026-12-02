@@ -2,9 +2,10 @@
 
 Self-hosted dashboard that shows the **5-hour session** and **weekly** limits of several Claude (Pro / Max) subscriptions on one page, and tells you which account to use right now.
 
-- One static Go binary, no dependencies. Docker image ≈ 11 MB, RAM ≈ 5 MB.
-- Connect an account by signing in with a link: no CLI, no copying credential files.
-- Refreshes OAuth tokens on its own and polls every 5 minutes. It never runs a model, so it doesn't spend your quota.
+- Sign-in and session renewal are done by the **official Claude Code CLI** bundled in the image, each account in its own isolated config directory. The dashboard itself only reads usage.
+- Connect an account by signing in with a link: open it, sign in, paste the code. No local CLI, no copying credential files.
+- Polls every 5 minutes. It never sends a prompt to a model, so it doesn't spend your quota.
+- Light at rest: ≈ 10 MB RAM. Claude Code only runs while you sign in or a session is renewed (a few times a day, ~130 MB for ~15 s). The image is ≈ 230 MB compressed because of the Claude Code binary.
 - Five built-in looks: gauge, dial, terminal, timeline and widgets. All work on phones.
 - Deploys to Coolify, Dokploy or plain Docker Compose from the prebuilt image.
 
@@ -41,7 +42,9 @@ docker run -d --name quota -p 127.0.0.1:8080:8080 -v quota-data:/data \
 2. Sign in to Claude with that account. Use a private window if your browser is signed in to a different account.
 3. Paste the code Anthropic shows you back into the dashboard.
 
-Signing in again with the same email refreshes that account instead of adding a new one. If a session expires, the account row shows a **reconnect** button.
+Behind the scenes the dashboard runs `claude auth login` in a fresh `CLAUDE_CONFIG_DIR`, hands you its sign-in link and passes your code to it. When a token is about to expire, it runs `claude -p /usage` for that account, which makes Claude Code renew the session itself; no model call is made.
+
+Signing in again with the same email refreshes that account instead of adding a new one. If a session is revoked, the account row shows a **reconnect** button.
 
 ## Configuration
 
@@ -52,12 +55,16 @@ Signing in again with the same email refreshes that account instead of adding a 
 | `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | Use Cloudflare Access instead of a password. The app verifies the Access JWT itself. |
 | `POLL_MINUTES` | Polling interval, default `5`. |
 | `TZ` | Time zone for reset times, default `Europe/Istanbul`. |
-| `CLAUDE_UA` | User-Agent sent to Anthropic, default `claude-code/2.1.331`. |
+| `CLAUDE_BIN` | Path to the Claude Code binary, default `claude` (bundled in the image). |
+| `CLAUDE_LOGIN_PTY` | Run the sign-in inside a pseudo-terminal via `script`, default `1`. |
+| `CLAUDE_UA` | User-Agent for usage requests. Default: `claude-code/<bundled version>`. |
 | `INSECURE_NO_AUTH=1` | Disable authentication. Local testing only. |
 
 One of the authentication options is required. The app refuses to start without one.
 
-Accounts and tokens are stored in `/data/accounts.json` (mode 0600). Keep that volume private: it grants access to your Claude accounts.
+Account names live in `/data/accounts.json`; each account's Claude Code session lives in `/data/accounts/<id>/` (mode 0700). Keep that volume private: it grants access to your Claude accounts.
+
+To pin the bundled Claude Code version, build with `--build-arg CLAUDE_CODE_VERSION=2.1.334`.
 
 ## Development
 
@@ -72,9 +79,10 @@ docker build -t claude-quota-board . && docker run --rm -p 8080:8080 -e INSECURE
 
 Birden çok Claude aboneliğinin **5 saatlik** ve **haftalık** limitlerini tek sayfada gösteren, kendi sunucunda çalışan pano. "Şu an hangi hesabı kullanayım?" sorusunu cevaplar.
 
-- Tek Go binary, imaj yaklaşık 11 MB, RAM yaklaşık 5 MB.
-- Hesap linkle bağlanır: giriş yap, çıkan kodu yapıştır.
-- Token'ları kendisi yeniler, 5 dakikada bir limitleri okur. Model çalıştırmaz, kotandan harcamaz.
+- Giriş ve oturum yenilemeyi imajdaki **resmi Claude Code** yapar, her hesap kendi izole klasöründe. Pano yalnızca limitleri okur.
+- Hesap linkle bağlanır: linki aç, giriş yap, çıkan kodu yapıştır.
+- 5 dakikada bir limitleri okur. Modele istek göndermez, kotandan harcamaz.
+- Boşta yaklaşık 10 MB RAM. Claude Code yalnızca giriş ve oturum yenilemede birkaç saniye çalışır (~130 MB). İmaj sıkıştırılmış ~230 MB.
 - Beş görünüm: gösterge, kadran, terminal, zaman çizelgesi, widget. Hepsi telefona uyumlu.
 
 **Coolify'da kurulum:** + New → Public Repository → bu repo, build pack **Docker Compose**. Domain ve şifre otomatik üretilir. Deploy edip `admin` kullanıcısı ve üretilen şifreyle gir.

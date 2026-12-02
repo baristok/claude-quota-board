@@ -1,0 +1,27 @@
+# claude-quota-board
+#
+# Coolify: "Docker Compose" kaynağı olarak bu repoyu seç. SERVICE_FQDN_* ile domain,
+# SERVICE_PASSWORD_* ile pano şifresi otomatik üretilir.
+# Coolify dışında: SERVICE_FQDN satırını sil, BASIC_AUTH_PASSWORD'ü kendin ver ve
+# "ports" satırının yorumunu kaldır.
+services:
+  claude-quota-board:
+    image: ghcr.io/baristok/claude-quota-board:latest
+    restart: unless-stopped
+    environment:
+      - SERVICE_FQDN_QUOTABOARD_8080
+      # Şifre koruması (Cloudflare Access ayarlıysa yok sayılır)
+      - BASIC_AUTH_USER=${BASIC_AUTH_USER:-admin}
+      - BASIC_AUTH_PASSWORD=${SERVICE_PASSWORD_QUOTABOARD}
+      # İsteğe bağlı: Cloudflare Access (ikisi de verilirse şifre yerine bu kullanılır)
+      - CF_ACCESS_TEAM_DOMAIN=${CF_ACCESS_TEAM_DOMAIN:-}
+      - CF_ACCESS_AUD=${CF_ACCESS_AUD:-}
+      - POLL_MINUTES=${POLL_MINUTES:-5}
+      - TZ=${TZ:-Europe/Istanbul}
+    volumes:
+      - quota-data:/data
+    # ports:
+    #   - "127.0.0.1:8080:8080"
+
+volumes:
+  quota-data:
